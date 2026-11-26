@@ -1,0 +1,3 @@
+build/
+# Signing key: private, never committed. Keep a copy if you want to install updates over this build.
+keys/

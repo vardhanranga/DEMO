@@ -1,0 +1,359 @@
+package com.runwalk.timer;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.media.AudioManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+/** The one screen: pick run/walk lengths, start, and see the current interval in big type. */
+public class MainActivity extends Activity {
+    static final int BG_IDLE = 0xFF101418;
+    static final int BG_READY = 0xFFB26A00;
+    static final int BG_RUN = 0xFF1E8E3E;
+    static final int BG_WALK = 0xFF1A5FB4;
+    static final int BG_PAUSED = 0xFF4A5560;
+
+    private static final long STEP_MS = 30_000, MIN_MS = 30_000, MAX_MS = 30 * 60_000;
+    private static final String NOTIFY_PERMISSION = "android.permission.POST_NOTIFICATIONS";
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private SharedPreferences prefs;
+    private long runMs, walkMs;
+
+    private View root;
+    private TextView subtitle, phase, clock, info, next, runValue, walkValue, startButton, pauseButton;
+    private LinearLayout settings, activeButtons;
+    private int shownColor;
+    private boolean overLockScreen;
+
+    private final Runnable refresher = new Runnable() {
+        @Override public void run() {
+            refresh();
+            handler.postDelayed(this, 200);
+        }
+    };
+
+    @Override protected void onCreate(Bundle state) {
+        setTheme(android.R.style.Theme_DeviceDefault_NoActionBar);
+        super.onCreate(state);
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);
+        prefs = getSharedPreferences("runwalk", MODE_PRIVATE);
+        runMs = prefs.getLong("runMs", 120_000);
+        walkMs = prefs.getLong("walkMs", 60_000);
+        setContentView(buildUi());
+        askForNotificationsOnce();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        handler.removeCallbacks(refresher);
+        handler.post(refresher);
+    }
+
+    @Override protected void onPause() {
+        handler.removeCallbacks(refresher);
+        super.onPause();
+    }
+
+    private void askForNotificationsOnce() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        if (checkSelfPermission(NOTIFY_PERMISSION) == PackageManager.PERMISSION_GRANTED) return;
+        if (prefs.getBoolean("askedNotify", false)) return;
+        prefs.edit().putBoolean("askedNotify", true).apply();
+        requestPermissions(new String[] {NOTIFY_PERMISSION}, 1);
+    }
+
+    // ---- actions -------------------------------------------------------------------------
+
+    private void startWorkout() {
+        Intent i = new Intent(this, TimerService.class)
+                .setAction(TimerService.ACTION_START)
+                .putExtra(TimerService.EXTRA_RUN_MS, runMs)
+                .putExtra(TimerService.EXTRA_WALK_MS, walkMs);
+        startForegroundService(i);
+    }
+
+    private void send(String action) {
+        startService(new Intent(this, TimerService.class).setAction(action));
+    }
+
+    private void confirmStop() {
+        new AlertDialog.Builder(this)
+                .setTitle("End workout?")
+                .setMessage("The timer stops and the beeps end.")
+                .setPositiveButton("End", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        send(TimerService.ACTION_STOP);
+                    }
+                })
+                .setNegativeButton("Keep going", null)
+                .show();
+    }
+
+    private void adjust(boolean run, int direction) {
+        long v = (run ? runMs : walkMs) + direction * STEP_MS;
+        v = Math.max(MIN_MS, Math.min(MAX_MS, v));
+        if (run) runMs = v; else walkMs = v;
+        prefs.edit().putLong("runMs", runMs).putLong("walkMs", walkMs).apply();
+        refresh();
+    }
+
+    // ---- screen state ----------------------------------------------------------------------
+
+    private void refresh() {
+        IntervalEngine e = TimerService.engine;
+        long now = SystemClock.elapsedRealtime();
+        boolean active = e != null;
+        show(settings, !active);
+        show(startButton, !active);
+        show(activeButtons, active);
+        setLockScreenVisible(active);
+
+        if (!active) {
+            setText(subtitle, "Run " + IntervalEngine.clock(runMs) + "  /  Walk " + IntervalEngine.clock(walkMs) + "  · repeat");
+            setText(phase, "READY");
+            setText(clock, IntervalEngine.clock(runMs));
+            setText(info, TimerService.lastTotalMs > 0
+                    ? "Last workout " + IntervalEngine.clock(TimerService.lastTotalMs) + "  ·  " + TimerService.lastRounds + " rounds"
+                    : "10 s countdown, then run");
+            setText(next, "Then walk " + IntervalEngine.clock(walkMs));
+            setText(runValue, IntervalEngine.clock(runMs));
+            setText(walkValue, IntervalEngine.clock(walkMs));
+            setColor(BG_IDLE);
+            return;
+        }
+
+        int p = e.phase();
+        boolean paused = e.isPaused();
+        String name = p == IntervalEngine.RUN ? "RUN" : p == IntervalEngine.WALK ? "WALK" : "GET READY";
+        setText(subtitle, "Run " + IntervalEngine.clock(e.runMs()) + "  /  Walk " + IntervalEngine.clock(e.walkMs()) + "  · repeat");
+        setText(phase, paused ? name + " · PAUSED" : name);
+        setText(clock, IntervalEngine.countdown(e.remainingMs(now)));
+        setText(info, p == IntervalEngine.READY ? "Put your phone away"
+                : "Round " + e.round() + "  ·  Total " + IntervalEngine.clock(e.activeMs(now)));
+        setText(next, p == IntervalEngine.RUN ? "Next: walk " + IntervalEngine.clock(e.walkMs())
+                : "Next: run " + IntervalEngine.clock(e.runMs()));
+        setText(pauseButton, paused ? "RESUME" : "PAUSE");
+        setColor(paused ? BG_PAUSED : p == IntervalEngine.RUN ? BG_RUN : p == IntervalEngine.WALK ? BG_WALK : BG_READY);
+    }
+
+    /** During a workout, waking the phone shows the timer without unlocking. */
+    private void setLockScreenVisible(boolean visible) {
+        if (visible == overLockScreen) return;
+        overLockScreen = visible;
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(visible);
+        } else if (visible) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED);
+        }
+    }
+
+    private void setColor(int color) {
+        if (color == shownColor) return;
+        shownColor = color;
+        root.setBackgroundColor(color);
+        getWindow().setStatusBarColor(color);
+        getWindow().setNavigationBarColor(color);
+    }
+
+    private static void setText(TextView v, String s) {
+        if (!s.contentEquals(v.getText())) v.setText(s);
+    }
+
+    private static void show(View v, boolean visible) {
+        int vis = visible ? View.VISIBLE : View.GONE;
+        if (v.getVisibility() != vis) v.setVisibility(vis);
+    }
+
+    // ---- layout, built in code -----------------------------------------------------------------
+
+    private View buildUi() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+        col.setPadding(dp(24), dp(28), dp(24), dp(24));
+
+        TextView title = label("RUN · WALK", 15, Typeface.BOLD);
+        title.setLetterSpacing(0.25f);
+        title.setAlpha(0.85f);
+        col.addView(title);
+        subtitle = label("", 15, Typeface.NORMAL);
+        subtitle.setAlpha(0.7f);
+        col.addView(subtitle, wrap(dp(4)));
+
+        col.addView(new View(this), weight());
+
+        phase = label("", 38, Typeface.BOLD);
+        phase.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        phase.setLetterSpacing(0.08f);
+        col.addView(phase);
+        clock = label("", 96, Typeface.NORMAL);
+        // Fixed dp (not sp) so a large system font size can't push the digits onto two lines.
+        clock.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 96);
+        clock.setSingleLine(true);
+        clock.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        clock.setFontFeatureSettings("tnum");
+        col.addView(clock);
+        info = label("", 19, Typeface.NORMAL);
+        col.addView(info, wrap(dp(4)));
+        next = label("", 17, Typeface.NORMAL);
+        next.setAlpha(0.8f);
+        col.addView(next, wrap(dp(6)));
+
+        col.addView(new View(this), weight());
+
+        settings = new LinearLayout(this);
+        settings.setOrientation(LinearLayout.VERTICAL);
+        settings.addView(stepper("Run", true));
+        settings.addView(stepper("Walk", false), wrap(dp(10)));
+        col.addView(settings, fullWidth(0));
+
+        TextView tip = label("Easy, talk-test pace. Start slower than feels natural and finish a little quicker. "
+                + "Distance matters, not speed.", 14, Typeface.NORMAL);
+        tip.setAlpha(0.65f);
+        tip.setLineSpacing(0, 1.15f);
+        col.addView(tip, fullWidth(dp(20)));
+
+        startButton = button("START", 0xFF2ECC71, 0xFF08210F);
+        startButton.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                startWorkout();
+            }
+        });
+        col.addView(startButton, fullWidth(dp(20)));
+
+        activeButtons = new LinearLayout(this);
+        activeButtons.setOrientation(LinearLayout.HORIZONTAL);
+        pauseButton = button("PAUSE", 0x33FFFFFF, 0xFFFFFFFF);
+        pauseButton.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                IntervalEngine e = TimerService.engine;
+                if (e != null) send(e.isPaused() ? TimerService.ACTION_RESUME : TimerService.ACTION_PAUSE);
+            }
+        });
+        TextView stop = button("END", 0xFFFFFFFF, 0xFF101418);
+        stop.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                confirmStop();
+            }
+        });
+        LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, dp(64), 1);
+        left.rightMargin = dp(8);
+        LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, dp(64), 1);
+        right.leftMargin = dp(8);
+        activeButtons.addView(pauseButton, left);
+        activeButtons.addView(stop, right);
+        col.addView(activeButtons, fullWidth(dp(20)));
+
+        // Scrolls only when the screen is too short (small phones, big fonts).
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(col, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        root = scroll;
+        return scroll;
+    }
+
+    private View stepper(String name, final boolean run) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(16), dp(6), dp(6), dp(6));
+        row.setBackground(rounded(0x1AFFFFFF, dp(18)));
+
+        TextView n = label(name, 20, Typeface.NORMAL);
+        n.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        row.addView(n, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+
+        TextView minus = button("−", 0x26FFFFFF, 0xFFFFFFFF);
+        TextView value = label("", 22, Typeface.BOLD);
+        value.setFontFeatureSettings("tnum");
+        TextView plus = button("+", 0x26FFFFFF, 0xFFFFFFFF);
+        minus.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                adjust(run, -1);
+            }
+        });
+        plus.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                adjust(run, +1);
+            }
+        });
+        row.addView(minus, new LinearLayout.LayoutParams(dp(52), dp(52)));
+        row.addView(value, new LinearLayout.LayoutParams(dp(84), LinearLayout.LayoutParams.WRAP_CONTENT));
+        row.addView(plus, new LinearLayout.LayoutParams(dp(52), dp(52)));
+        if (run) runValue = value; else walkValue = value;
+        return row;
+    }
+
+    private TextView label(String text, int sp, int style) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(0xFFFFFFFF);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setTypeface(Typeface.DEFAULT, style);
+        t.setGravity(Gravity.CENTER);
+        return t;
+    }
+
+    private TextView button(String text, int fill, int textColor) {
+        TextView b = label(text, 22, Typeface.BOLD);
+        b.setTextColor(textColor);
+        b.setLetterSpacing(0.08f);
+        b.setMinHeight(dp(64));
+        b.setClickable(true);
+        b.setFocusable(true);
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), rounded(fill, dp(32)), null));
+        return b;
+    }
+
+    private static GradientDrawable rounded(int color, int radius) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(radius);
+        return g;
+    }
+
+    private LinearLayout.LayoutParams wrap(int topMargin) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = topMargin;
+        return lp;
+    }
+
+    private LinearLayout.LayoutParams fullWidth(int topMargin) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = topMargin;
+        return lp;
+    }
+
+    private static LinearLayout.LayoutParams weight() {
+        return new LinearLayout.LayoutParams(1, 0, 1);
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+}
