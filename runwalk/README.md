@@ -1,14 +1,14 @@
 # Run Walk
 
 A tiny Android interval timer for run/walk training, for example **W2 long run: 5 km, run 2 min / walk 1 min**.
-It beeps, buzzes and says "Run" or "Walk" at every switch, so you never have to look at a clock.
+It beeps and buzzes at every switch (no voice), so you never have to look at a clock.
 
 - Defaults to **run 2:00 / walk 1:00**; change either in 30-second steps (settings are remembered).
 - 10-second "get ready" countdown, then it repeats run → walk until you tap **End**.
 - Screen turns **green while running** and **red while walking**, with a big countdown plus
   **elapsed time** (pauses not counted) and the current round.
-- Three short pips in the last 3 seconds of every interval, then a rising chime (run) or falling chime (walk),
-  a vibration pattern, and a spoken cue ("Run. Round 4" / "Walk").
+- Three short pips in the last 3 seconds of every interval, then a rising chime + two long buzzes (run)
+  or a falling chime + three short buzzes (walk).
 - Keeps working with the screen off and the phone in your pocket (foreground service + wake lock).
   Pause / End from the notification too.
 - Music keeps playing; it just dips while a cue plays. Cues use the **media volume**.

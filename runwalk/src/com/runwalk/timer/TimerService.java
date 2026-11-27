@@ -114,7 +114,7 @@ public class TimerService extends Service {
                 cues.pip();
                 break;
             case IntervalEngine.EV_RUN:
-                cues.run(e.round());
+                cues.run();
                 updateNotification();
                 break;
             case IntervalEngine.EV_WALK:
@@ -142,7 +142,6 @@ public class TimerService extends Service {
         handler.removeCallbacks(ticker);
         engine = null;
         if (wakeLock.isHeld()) wakeLock.release();
-        cues.release();
         super.onDestroy();
     }
 

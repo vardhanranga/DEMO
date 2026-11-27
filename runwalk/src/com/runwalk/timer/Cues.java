@@ -10,15 +10,12 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
-import android.speech.tts.TextToSpeech;
-
-import java.util.Locale;
 
 /**
- * The "ringer": beeps, a vibration and a spoken word at each switch. Sound uses the media
- * volume and ducks any music that is playing, like navigation prompts do.
+ * The "ringer": beeps and a vibration at each switch, no voice. Sound uses the media
+ * volume and briefly ducks any music that is playing, like navigation prompts do.
  */
-final class Cues implements TextToSpeech.OnInitListener {
+final class Cues {
     private static final int RATE = 44100;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -27,22 +24,10 @@ final class Cues implements TextToSpeech.OnInitListener {
     private final AudioAttributes soundAttrs;
     private final AudioAttributes vibrationAttrs;
     private final AudioFocusRequest focus;
-    private TextToSpeech tts;
-    private boolean ttsReady;
 
     private final Runnable dropFocus = new Runnable() {
         @Override public void run() {
             audio.abandonAudioFocusRequest(focus);
-        }
-    };
-
-    private final Runnable shutdownTts = new Runnable() {
-        @Override public void run() {
-            ttsReady = false;
-            if (tts != null) {
-                tts.shutdown();
-                tts = null;
-            }
         }
     };
 
@@ -61,27 +46,11 @@ final class Cues implements TextToSpeech.OnInitListener {
         focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 .setAudioAttributes(soundAttrs)
                 .build();
-        try {
-            tts = new TextToSpeech(context.getApplicationContext(), this);
-        } catch (RuntimeException e) {
-            tts = null; // No speech engine: beeps and vibration still work.
-        }
     }
 
-    @Override public void onInit(int status) {
-        if (status != TextToSpeech.SUCCESS || tts == null) return;
-        try {
-            tts.setAudioAttributes(soundAttrs);
-            if (tts.setLanguage(Locale.getDefault()) < 0) tts.setLanguage(Locale.US);
-            ttsReady = true;
-        } catch (RuntimeException e) {
-            ttsReady = false;
-        }
-    }
-
+    /** Single beep when the 10-second countdown starts. */
     void ready() {
-        int ms = play(new double[] {880}, new int[] {150}, 0);
-        say("Get ready", ms + 100);
+        play(new double[] {880}, new int[] {150}, 0);
     }
 
     /** Countdown tick in the last three seconds of each interval. */
@@ -89,32 +58,26 @@ final class Cues implements TextToSpeech.OnInitListener {
         play(new double[] {1047}, new int[] {110}, 0);
     }
 
-    void run(int round) {
-        int ms = play(new double[] {784, 988, 1319}, new int[] {160, 160, 480}, 40);
+    /** Rising three-note chime and two long buzzes. */
+    void run() {
+        play(new double[] {784, 988, 1319}, new int[] {160, 160, 480}, 40);
         vibrate(new long[] {0, 600, 200, 600});
-        say(round <= 1 ? "Run" : "Run. Round " + round, ms + 100);
     }
 
+    /** Falling three-note chime and three short buzzes. */
     void walk() {
-        int ms = play(new double[] {1319, 988, 784}, new int[] {160, 160, 480}, 40);
+        play(new double[] {1319, 988, 784}, new int[] {160, 160, 480}, 40);
         vibrate(new long[] {0, 200, 150, 200, 150, 200});
-        say("Walk", ms + 100);
     }
 
+    /** Four-note finish chime and one long buzz. */
     void done() {
-        int ms = play(new double[] {784, 988, 1175, 1568}, new int[] {140, 140, 140, 520}, 30);
+        play(new double[] {784, 988, 1175, 1568}, new int[] {140, 140, 140, 520}, 30);
         vibrate(new long[] {0, 900});
-        say("Workout complete. Nice job.", ms + 100);
     }
 
-    /** Frees the speech engine once any queued words have been spoken. */
-    void release() {
-        handler.removeCallbacks(shutdownTts);
-        handler.postDelayed(shutdownTts, 6000);
-    }
-
-    /** Plays a sequence of tones and returns its length in milliseconds. */
-    private int play(double[] freqs, int[] durationsMs, int gapMs) {
+    /** Plays a sequence of tones. */
+    private void play(double[] freqs, int[] durationsMs, int gapMs) {
         int gap = RATE * gapMs / 1000;
         int total = 0;
         for (int d : durationsMs) total += RATE * d / 1000 + gap;
@@ -133,7 +96,7 @@ final class Cues implements TextToSpeech.OnInitListener {
             pos += n + gap;
         }
         int ms = total * 1000 / RATE;
-        holdFocus(ms + 2500);
+        holdFocus(ms + 300);
         try {
             final AudioTrack track = new AudioTrack.Builder()
                     .setAudioAttributes(soundAttrs)
@@ -157,9 +120,8 @@ final class Cues implements TextToSpeech.OnInitListener {
                 }
             }, ms + 500);
         } catch (RuntimeException e) {
-            // Audio device busy or unavailable: the vibration and speech still fire.
+            // Audio device busy or unavailable: the vibration still fires.
         }
-        return ms;
     }
 
     private void holdFocus(long ms) {
@@ -169,19 +131,6 @@ final class Cues implements TextToSpeech.OnInitListener {
         }
         handler.removeCallbacks(dropFocus);
         handler.postDelayed(dropFocus, ms);
-    }
-
-    private void say(final String text, long delayMs) {
-        if (!ttsReady) return;
-        handler.postDelayed(new Runnable() {
-            @Override public void run() {
-                if (tts == null || !ttsReady) return;
-                try {
-                    tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "cue");
-                } catch (RuntimeException ignored) {
-                }
-            }
-        }, delayMs);
     }
 
     private void vibrate(long[] pattern) {
