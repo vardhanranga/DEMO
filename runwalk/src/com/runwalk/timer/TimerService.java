@@ -30,16 +30,23 @@ public class TimerService extends Service {
     static final String ACTION_STOP = "com.runwalk.timer.STOP";
     static final String EXTRA_RUN_MS = "runMs";
     static final String EXTRA_WALK_MS = "walkMs";
+    static final String EXTRA_GOAL_MS = "goalMs";
+    static final String EXTRA_FUEL_MS = "fuelMs";
+    static final String EXTRA_TITLE = "title";
     static final long READY_MS = 10_000;
 
     private static final long TICK_MS = 200;
     private static final String CHANNEL = "workout";
     private static final int NOTIFICATION_ID = 1;
+    private static final int SUMMARY_ID = 2;
 
     /** The workout in progress, or null. Read by the screen; main thread only. */
     static IntervalEngine engine;
+    static String title = "";
     static long lastTotalMs;
     static int lastRounds;
+    static String lastTitle = "";
+    static boolean lastCompleted;   // ended by reaching its time goal
     private static Icon smallIcon;
 
     private Handler handler;
@@ -50,7 +57,7 @@ public class TimerService extends Service {
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
             tick();
-            handler.postDelayed(this, TICK_MS);
+            if (engine != null) handler.postDelayed(this, TICK_MS); // not after an auto-finish
         }
     };
 
@@ -80,7 +87,12 @@ public class TimerService extends Service {
         if (ACTION_START.equals(action)) {
             long run = intent.getLongExtra(EXTRA_RUN_MS, 120_000);
             long walk = intent.getLongExtra(EXTRA_WALK_MS, 60_000);
-            engine = new IntervalEngine(READY_MS, run, walk);
+            long goal = intent.getLongExtra(EXTRA_GOAL_MS, 0);
+            long fuel = intent.getLongExtra(EXTRA_FUEL_MS, 0);
+            String t = intent.getStringExtra(EXTRA_TITLE);
+            title = t != null ? t : "";
+            notifications.cancel(SUMMARY_ID);
+            engine = new IntervalEngine(READY_MS, run, walk, goal, fuel);
             engine.start(now);
             Notification n = buildNotification();
             if (Build.VERSION.SDK_INT >= 29) {
@@ -101,7 +113,7 @@ public class TimerService extends Service {
             engine.resume(now);
             updateNotification();
         } else if (ACTION_STOP.equals(action)) {
-            finishWorkout();
+            finishWorkout(false);
         }
         return START_NOT_STICKY;
     }
@@ -121,21 +133,49 @@ public class TimerService extends Service {
                 cues.walk();
                 updateNotification();
                 break;
+            case IntervalEngine.EV_FUEL:
+                cues.fuel();
+                break;
+            case IntervalEngine.EV_DONE:
+                finishWorkout(true);
+                break;
             default:
                 break;
         }
     }
 
-    private void finishWorkout() {
+    private void finishWorkout(boolean completed) {
         long now = SystemClock.elapsedRealtime();
-        lastTotalMs = engine.activeMs(now);
+        lastTotalMs = completed ? engine.goalMs() : engine.activeMs(now);
         lastRounds = engine.round();
+        lastTitle = title;
+        lastCompleted = completed;
         engine.stop();
         engine = null;
         handler.removeCallbacks(ticker);
         cues.done();
         stopForeground(STOP_FOREGROUND_REMOVE);
+        if (completed) postSummary();
         stopSelf();
+    }
+
+    /** "Done" card left in the shade after a timed run ends by itself in your pocket. */
+    private void postSummary() {
+        Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        Notification n = new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(smallIcon())
+                .setContentTitle("Done" + (lastTitle.isEmpty() ? "" : " · " + lastTitle))
+                .setContentText(IntervalEngine.clock(lastTotalMs) + " · " + lastRounds + " rounds")
+                .setAutoCancel(true)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setColor(MainActivity.BG_RUN)
+                .setContentIntent(PendingIntent.getActivity(this, 0, open,
+                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
+                .build();
+        try {
+            notifications.notify(SUMMARY_ID, n);
+        } catch (RuntimeException ignored) {
+        }
     }
 
     @Override public void onDestroy() {
@@ -159,10 +199,12 @@ public class TimerService extends Service {
         int phase = e.phase();
         boolean paused = e.isPaused();
         String name = phase == IntervalEngine.RUN ? "Run" : phase == IntervalEngine.WALK ? "Walk" : "Get ready";
-        String title = phase == IntervalEngine.READY ? name : name + " · round " + e.round();
+        String heading = phase == IntervalEngine.READY ? name : name + " · round " + e.round();
         String text;
         if (paused) {
             text = "Paused · " + IntervalEngine.countdown(e.remainingMs(now)) + " left";
+        } else if (e.endsThisPhase(now)) {
+            text = "Last one: finishes at " + IntervalEngine.clock(e.goalMs());
         } else if (phase == IntervalEngine.RUN) {
             text = "Next: walk " + IntervalEngine.clock(e.walkMs());
         } else {
@@ -175,8 +217,9 @@ public class TimerService extends Service {
         Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         Notification.Builder b = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(smallIcon())
-                .setContentTitle(title)
+                .setContentTitle(heading)
                 .setContentText(text)
+                .setSubText(title.isEmpty() ? null : title)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)

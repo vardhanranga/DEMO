@@ -70,6 +70,12 @@ final class Cues {
         vibrate(new long[] {0, 200, 150, 200, 150, 200});
     }
 
+    /** Fuel reminder: quick high-low-high-low and four taps, clearly unlike the switch chimes. */
+    void fuel() {
+        play(new double[] {1568, 1175, 1568, 1175}, new int[] {110, 110, 110, 110}, 50);
+        vibrate(new long[] {0, 120, 100, 120, 100, 120, 100, 120});
+    }
+
     /** Four-note finish chime and one long buzz. */
     void done() {
         play(new double[] {784, 988, 1175, 1568}, new int[] {140, 140, 140, 520}, 30);

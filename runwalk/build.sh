@@ -24,8 +24,10 @@ rm -rf "$BUILD/classes" "$BUILD/test" "$BUILD/apk" "$BUILD/signer"
 mkdir -p "$BUILD/classes" "$BUILD/test" "$BUILD/apk" "$BUILD/signer"
 
 echo "== timing tests"
-javac -encoding UTF-8 -d "$BUILD/test" src/com/runwalk/timer/IntervalEngine.java test/IntervalEngineTest.java
+javac -encoding UTF-8 -d "$BUILD/test" src/com/runwalk/timer/IntervalEngine.java src/com/runwalk/timer/Plan.java \
+  test/IntervalEngineTest.java test/PlanTest.java
 java -cp "$BUILD/test" IntervalEngineTest
+java -cp "$BUILD/test" com.runwalk.timer.PlanTest
 
 echo "== compile"
 javac -encoding UTF-8 --release 8 -Xlint:-options -cp "$TOOLS/android-all.jar" \

@@ -3,7 +3,14 @@
 A tiny Android interval timer for run/walk training, for example **W2 long run: 5 km, run 2 min / walk 1 min**.
 It beeps and buzzes at every switch (no voice), so you never have to look at a clock.
 
-- Defaults to **run 2:00 / walk 1:00**; change either in 30-second steps (settings are remembered).
+- **Knows the half-marathon plan** (ClickUp list "Half Marathon Training (Feb 21)", weeks 3–14 + race day,
+  copied into `src/com/runwalk/timer/Plan.java`). It opens on today's session (or the next one) with the right
+  run/walk ratio; ‹ › pick another session, or "Free run" for your own settings.
+  - Easy runs stop by themselves at the planned time (e.g. 30:00) with the finish chime.
+  - Long runs and race day run until you tap **End** (distance-based; the app has no GPS).
+  - Fuel reminder chime every 45 min on the long runs whose notes call for it, and on race day.
+  - Speed sessions and the 5K time trial are not included: they're Nike Run Club guided runs.
+- Run/walk can still be changed in 30-second steps (kept for free runs; for a plan session it applies to that workout).
 - 10-second "get ready" countdown, then it repeats run → walk until you tap **End**.
 - Screen turns **green while running** and **red while walking**, with a big countdown plus
   **elapsed time** (pauses not counted) and the current round.

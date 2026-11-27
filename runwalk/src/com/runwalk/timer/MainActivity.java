@@ -24,7 +24,14 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-/** The one screen: pick run/walk lengths, start, and see the current interval in big type. */
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
+
+/**
+ * The one screen. Idle: today's session from the training plan (or a free run), run/walk
+ * lengths and Start. During a workout: the current interval in big type, elapsed time, round.
+ */
 public class MainActivity extends Activity {
     static final int BG_IDLE = 0xFF101418;
     static final int BG_READY = 0xFFB26A00;
@@ -34,15 +41,21 @@ public class MainActivity extends Activity {
 
     private static final long STEP_MS = 30_000, MIN_MS = 30_000, MAX_MS = 30 * 60_000;
     private static final String NOTIFY_PERMISSION = "android.permission.POST_NOTIFICATIONS";
+    private static final String FREE_NOTE = "Easy, talk-test pace. Start slower than feels natural and finish "
+            + "a little quicker. Distance matters, not speed.";
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US);
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
     private long runMs, walkMs;
+    /** 0 = free run, otherwise Plan.SESSIONS[selected - 1]. */
+    private int selected;
 
     private View root;
-    private TextView subtitle, phase, clock, info, next, runValue, walkValue, startButton, pauseButton;
-    private TextView elapsedValue, roundValue;
-    private LinearLayout settings, stats, activeButtons;
+    private TextView subtitle, sessionTitle, sessionWhen, prevButton, nextButton;
+    private TextView phase, clock, info, next, runValue, walkValue, note, startButton, pauseButton;
+    private TextView elapsedLabel, elapsedValue, roundValue;
+    private LinearLayout sessionCard, settings, stats, activeButtons;
     private int shownColor;
     private boolean overLockScreen;
 
@@ -58,9 +71,11 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         prefs = getSharedPreferences("runwalk", MODE_PRIVATE);
-        runMs = prefs.getLong("runMs", 120_000);
-        walkMs = prefs.getLong("walkMs", 60_000);
         setContentView(buildUi());
+        String today = LocalDate.now().toString();
+        int picked = prefs.getInt("picked", -1);
+        boolean pickedToday = today.equals(prefs.getString("pickedOn", ""));
+        select(pickedToday && picked >= 0 && picked <= Plan.SESSIONS.length ? picked : upcomingSession(), false);
         askForNotificationsOnce();
     }
 
@@ -83,13 +98,79 @@ public class MainActivity extends Activity {
         requestPermissions(new String[] {NOTIFY_PERMISSION}, 1);
     }
 
+    // ---- plan ------------------------------------------------------------------------------
+
+    /** Today's session, else the next one; free run once the plan is over. */
+    private static int upcomingSession() {
+        String today = LocalDate.now().toString();
+        for (int i = 0; i < Plan.SESSIONS.length; i++) {
+            if (Plan.SESSIONS[i].date.compareTo(today) >= 0) return i + 1;
+        }
+        return 0;
+    }
+
+    private Plan.Session session() {
+        return selected == 0 ? null : Plan.SESSIONS[selected - 1];
+    }
+
+    private void select(int index, boolean byUser) {
+        selected = Math.max(0, Math.min(Plan.SESSIONS.length, index));
+        Plan.Session s = session();
+        if (s == null) {
+            runMs = prefs.getLong("runMs", 120_000);
+            walkMs = prefs.getLong("walkMs", 60_000);
+        } else {
+            runMs = s.runMin * 60_000L;
+            walkMs = s.walkMin * 60_000L;
+        }
+        if (byUser) {
+            prefs.edit().putInt("picked", selected).putString("pickedOn", LocalDate.now().toString()).apply();
+        }
+        sessionTitle.setText(s == null ? "Free run" : s.title);
+        sessionWhen.setText(whenLine());
+        note.setText(s == null ? FREE_NOTE : s.note);
+        prevButton.setAlpha(selected > 0 ? 1f : 0.3f);
+        prevButton.setEnabled(selected > 0);
+        nextButton.setAlpha(selected < Plan.SESSIONS.length ? 1f : 0.3f);
+        nextButton.setEnabled(selected < Plan.SESSIONS.length);
+        refresh();
+    }
+
+    private String whenLine() {
+        Plan.Session s = session();
+        String ratio = ratio(runMs, walkMs);
+        if (s == null) return ratio + " · no time limit";
+        LocalDate d = LocalDate.parse(s.date), today = LocalDate.now();
+        String day = d.equals(today) ? "Today" : d.equals(today.plusDays(1)) ? "Tomorrow"
+                : d.equals(today.minusDays(1)) ? "Yesterday" : d.format(DAY);
+        return day + " · " + ratio + (s.tag.isEmpty() ? "" : " · " + s.tag);
+    }
+
+    /** "W3 · Long run 6 km" -> "6 km"; "Race day · 21.1 km" -> "21.1 km". */
+    private static String distance(String title) {
+        int km = title.lastIndexOf(" km");
+        return km < 0 ? title : title.substring(title.lastIndexOf(' ', km - 1) + 1);
+    }
+
+    private static String ratio(long run, long walk) {
+        return "run " + minutes(run) + " / walk " + minutes(walk);
+    }
+
+    private static String minutes(long ms) {
+        return ms % 60_000 == 0 ? Long.toString(ms / 60_000) : IntervalEngine.clock(ms);
+    }
+
     // ---- actions -------------------------------------------------------------------------
 
     private void startWorkout() {
+        Plan.Session s = session();
         Intent i = new Intent(this, TimerService.class)
                 .setAction(TimerService.ACTION_START)
                 .putExtra(TimerService.EXTRA_RUN_MS, runMs)
-                .putExtra(TimerService.EXTRA_WALK_MS, walkMs);
+                .putExtra(TimerService.EXTRA_WALK_MS, walkMs)
+                .putExtra(TimerService.EXTRA_GOAL_MS, s == null ? 0 : s.goalMin * 60_000L)
+                .putExtra(TimerService.EXTRA_FUEL_MS, s != null && s.fuel ? Plan.FUEL_EVERY_MS : 0)
+                .putExtra(TimerService.EXTRA_TITLE, s == null ? "Free run" : s.title);
         startForegroundService(i);
     }
 
@@ -110,11 +191,13 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    /** Steppers: a change to a plan session lasts for this workout; free-run values are kept. */
     private void adjust(boolean run, int direction) {
         long v = (run ? runMs : walkMs) + direction * STEP_MS;
         v = Math.max(MIN_MS, Math.min(MAX_MS, v));
         if (run) runMs = v; else walkMs = v;
-        prefs.edit().putLong("runMs", runMs).putLong("walkMs", walkMs).apply();
+        if (selected == 0) prefs.edit().putLong("runMs", runMs).putLong("walkMs", walkMs).apply();
+        sessionWhen.setText(whenLine());
         refresh();
     }
 
@@ -124,6 +207,8 @@ public class MainActivity extends Activity {
         IntervalEngine e = TimerService.engine;
         long now = SystemClock.elapsedRealtime();
         boolean active = e != null;
+        show(sessionCard, !active);
+        show(subtitle, active);
         show(settings, !active);
         show(startButton, !active);
         show(next, !active);
@@ -132,13 +217,25 @@ public class MainActivity extends Activity {
         setLockScreenVisible(active);
 
         if (!active) {
-            setText(subtitle, "Run " + IntervalEngine.clock(runMs) + "  /  Walk " + IntervalEngine.clock(walkMs) + "  · repeat");
+            Plan.Session s = session();
             setText(phase, "READY");
             setText(clock, IntervalEngine.clock(runMs));
-            setText(info, TimerService.lastTotalMs > 0
-                    ? "Last workout " + IntervalEngine.clock(TimerService.lastTotalMs) + "  ·  " + TimerService.lastRounds + " rounds"
-                    : "10 s countdown, then run");
-            setText(next, "Then walk " + IntervalEngine.clock(walkMs));
+            String goal;
+            if (s == null) {
+                goal = "No time limit · tap End when you're done";
+            } else if (s.goalMin > 0) {
+                goal = "Stops by itself at " + IntervalEngine.clock(s.goalMin * 60_000L);
+            } else {
+                goal = distance(s.title) + " · tap End when you're done";
+            }
+            if (s != null && s.fuel) goal += "\nFuel reminder every 45 min";
+            setText(info, goal);
+            if (TimerService.lastTotalMs > 0) {
+                setText(next, (TimerService.lastCompleted ? "Done ✓ " : "Last: ") + TimerService.lastTitle
+                        + " · " + IntervalEngine.clock(TimerService.lastTotalMs) + " · " + TimerService.lastRounds + " rounds");
+            } else {
+                setText(next, "10 s countdown, then run");
+            }
             setText(runValue, IntervalEngine.clock(runMs));
             setText(walkValue, IntervalEngine.clock(walkMs));
             setColor(BG_IDLE);
@@ -148,12 +245,17 @@ public class MainActivity extends Activity {
         int p = e.phase();
         boolean paused = e.isPaused();
         String name = p == IntervalEngine.RUN ? "RUN" : p == IntervalEngine.WALK ? "WALK" : "GET READY";
-        setText(subtitle, "Run " + IntervalEngine.clock(e.runMs()) + "  /  Walk " + IntervalEngine.clock(e.walkMs()) + "  · repeat");
+        setText(subtitle, TimerService.title + "  ·  " + ratio(e.runMs(), e.walkMs()));
         setText(phase, paused ? name + " · PAUSED" : name);
         setText(clock, IntervalEngine.countdown(e.remainingMs(now)));
-        setText(info, p == IntervalEngine.READY ? "Put your phone away"
-                : p == IntervalEngine.RUN ? "Next: walk " + IntervalEngine.clock(e.walkMs())
-                : "Next: run " + IntervalEngine.clock(e.runMs()));
+        String line;
+        if (p == IntervalEngine.READY) line = "Put your phone away";
+        else if (e.fuelRecent(now)) line = "Fuel up: water + banana or gel";
+        else if (e.endsThisPhase(now)) line = "Last one · finishing at " + IntervalEngine.clock(e.goalMs());
+        else if (p == IntervalEngine.RUN) line = "Next: walk " + IntervalEngine.clock(e.walkMs());
+        else line = "Next: run " + IntervalEngine.clock(e.runMs());
+        setText(info, line);
+        setText(elapsedLabel, e.goalMs() > 0 ? "ELAPSED / " + IntervalEngine.clock(e.goalMs()) : "ELAPSED");
         setText(elapsedValue, IntervalEngine.clock(e.activeMs(now)));
         setText(roundValue, Integer.toString(e.round()));
         setText(pauseButton, paused ? "RESUME" : "PAUSE");
@@ -196,15 +298,17 @@ public class MainActivity extends Activity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.CENTER_HORIZONTAL);
-        col.setPadding(dp(24), dp(28), dp(24), dp(24));
+        col.setPadding(dp(24), dp(24), dp(24), dp(24));
 
         TextView title = label("RUN · WALK", 15, Typeface.BOLD);
         title.setLetterSpacing(0.25f);
         title.setAlpha(0.85f);
         col.addView(title);
         subtitle = label("", 15, Typeface.NORMAL);
-        subtitle.setAlpha(0.7f);
+        subtitle.setAlpha(0.75f);
         col.addView(subtitle, wrap(dp(4)));
+        sessionCard = sessionPicker();
+        col.addView(sessionCard, fullWidth(dp(14)));
 
         col.addView(new View(this), weight());
 
@@ -219,21 +323,23 @@ public class MainActivity extends Activity {
         clock.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
         clock.setFontFeatureSettings("tnum");
         col.addView(clock);
-        info = label("", 19, Typeface.NORMAL);
+        info = label("", 18, Typeface.NORMAL);
+        info.setLineSpacing(0, 1.1f);
         col.addView(info, wrap(dp(4)));
-        next = label("", 17, Typeface.NORMAL);
-        next.setAlpha(0.8f);
-        col.addView(next, wrap(dp(6)));
+        next = label("", 15, Typeface.NORMAL);
+        next.setAlpha(0.75f);
+        col.addView(next, wrap(dp(8)));
 
         col.addView(new View(this), weight());
 
         // During a workout: elapsed time (excluding pauses) and the current round, side by side.
         stats = new LinearLayout(this);
         stats.setOrientation(LinearLayout.HORIZONTAL);
+        elapsedLabel = new TextView(this);
         elapsedValue = new TextView(this);
         roundValue = new TextView(this);
-        stats.addView(statTile("ELAPSED", elapsedValue), halfWidth(true));
-        stats.addView(statTile("ROUND", roundValue), halfWidth(false));
+        stats.addView(statTile(elapsedLabel, "ELAPSED", elapsedValue), halfWidth(true));
+        stats.addView(statTile(new TextView(this), "ROUND", roundValue), halfWidth(false));
         col.addView(stats, fullWidth(0));
 
         settings = new LinearLayout(this);
@@ -242,11 +348,10 @@ public class MainActivity extends Activity {
         settings.addView(stepper("Walk", false), fullWidth(dp(10)));
         col.addView(settings, fullWidth(0));
 
-        TextView tip = label("Easy, talk-test pace. Start slower than feels natural and finish a little quicker. "
-                + "Distance matters, not speed.", 14, Typeface.NORMAL);
-        tip.setAlpha(0.65f);
-        tip.setLineSpacing(0, 1.15f);
-        col.addView(tip, fullWidth(dp(20)));
+        note = label("", 14, Typeface.NORMAL);
+        note.setAlpha(0.65f);
+        note.setLineSpacing(0, 1.15f);
+        col.addView(note, fullWidth(dp(18)));
 
         startButton = button("START", 0xFF2ECC71, 0xFF08210F);
         startButton.setOnClickListener(new View.OnClickListener() {
@@ -254,7 +359,7 @@ public class MainActivity extends Activity {
                 startWorkout();
             }
         });
-        col.addView(startButton, fullWidth(dp(20)));
+        col.addView(startButton, fullWidth(dp(18)));
 
         activeButtons = new LinearLayout(this);
         activeButtons.setOrientation(LinearLayout.HORIZONTAL);
@@ -277,7 +382,7 @@ public class MainActivity extends Activity {
         right.height = dp(64);
         activeButtons.addView(pauseButton, left);
         activeButtons.addView(stop, right);
-        col.addView(activeButtons, fullWidth(dp(20)));
+        col.addView(activeButtons, fullWidth(dp(18)));
 
         // Scrolls only when the screen is too short (small phones, big fonts).
         ScrollView scroll = new ScrollView(this);
@@ -288,13 +393,57 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
-    private View statTile(String name, TextView value) {
+    /** ‹  session title / when · ratio  › — same row shape as the steppers. */
+    private LinearLayout sessionPicker() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(6), dp(6), dp(6), dp(6));
+        row.setBackground(rounded(0x1AFFFFFF, dp(18)));
+
+        prevButton = button("‹", 0x26FFFFFF, 0xFFFFFFFF);
+        nextButton = button("›", 0x26FFFFFF, 0xFFFFFFFF);
+        prevButton.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                select(selected - 1, true);
+            }
+        });
+        nextButton.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                select(selected + 1, true);
+            }
+        });
+
+        LinearLayout middle = new LinearLayout(this);
+        middle.setOrientation(LinearLayout.VERTICAL);
+        middle.setGravity(Gravity.CENTER);
+        sessionTitle = label("", 18, Typeface.BOLD);
+        sessionWhen = label("", 14, Typeface.NORMAL);
+        sessionWhen.setAlpha(0.75f);
+        middle.addView(sessionTitle);
+        middle.addView(sessionWhen, wrap(dp(2)));
+
+        row.addView(prevButton, new LinearLayout.LayoutParams(dp(52), dp(52)));
+        LinearLayout.LayoutParams mid = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+        mid.leftMargin = dp(6);
+        mid.rightMargin = dp(6);
+        row.addView(middle, mid);
+        row.addView(nextButton, new LinearLayout.LayoutParams(dp(52), dp(52)));
+        return row;
+    }
+
+    private View statTile(TextView label, String name, TextView value) {
         LinearLayout tile = new LinearLayout(this);
         tile.setOrientation(LinearLayout.VERTICAL);
         tile.setGravity(Gravity.CENTER);
         tile.setPadding(dp(8), dp(12), dp(8), dp(14));
         tile.setBackground(rounded(0x26FFFFFF, dp(18)));
-        TextView label = label(name, 12, Typeface.BOLD);
+        label.setText(name);
+        label.setTextColor(0xFFFFFFFF);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        label.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        label.setGravity(Gravity.CENTER);
+        label.setSingleLine(true);
         label.setLetterSpacing(0.18f);
         label.setAlpha(0.75f);
         tile.addView(label);
