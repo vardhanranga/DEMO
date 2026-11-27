@@ -3,7 +3,7 @@
 #   android-all  - Android 14 framework classes to compile against (Robolectric's copy)
 #   dalvik-dx    - turns Java bytecode into classes.dex
 #   apksig       - signs the APK (v2 scheme)
-# Needs: JDK 17+, python3, curl, zip.
+# Needs: JDK 17+, python3, curl, zip. (Pillow only to redraw the icon: tools/make_icon.py.)
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -35,12 +35,15 @@ echo "== dex"
 java -cp "$TOOLS/dx.jar" com.android.dx.command.Main --dex --min-sdk-version=26 \
   --output="$BUILD/apk/classes.dex" "$BUILD/classes"
 
-echo "== manifest"
-python3 tools/axml.py AndroidManifest.xml "$BUILD/apk/AndroidManifest.xml"
+echo "== resources + manifest"
+python3 tools/res.py "$BUILD/apk"
 
 echo "== package"
 rm -f "$BUILD/unsigned.apk"
-(cd "$BUILD/apk" && zip -q -X "../unsigned.apk" AndroidManifest.xml classes.dex)
+# Android needs resources.arsc stored uncompressed and 4-byte aligned. As the first entry its
+# data starts at byte 44; everything else is compressed. Checked again after signing.
+(cd "$BUILD/apk" && zip -q -X -0 "../unsigned.apk" resources.arsc \
+  && zip -q -X "../unsigned.apk" AndroidManifest.xml classes.dex $(find res -type f | sort))
 
 echo "== sign"
 if [ ! -f "$KEYSTORE" ]; then
@@ -54,4 +57,12 @@ java --add-exports java.base/sun.security.x509=ALL-UNNAMED --add-exports java.ba
   --add-exports java.base/sun.security.util=ALL-UNNAMED \
   -cp "$TOOLS/apksig.jar:$BUILD/signer" Sign "$KEYSTORE" "$KEYPASS" runwalk "$BUILD/unsigned.apk" dist/RunWalk.apk
 
+python3 - dist/RunWalk.apk <<'PY'
+import struct, sys, zipfile
+raw = open(sys.argv[1], "rb").read()
+for i in zipfile.ZipFile(sys.argv[1]).infolist():
+    n, e = struct.unpack("<HH", raw[i.header_offset + 26:i.header_offset + 30])
+    if i.compress_type == zipfile.ZIP_STORED and (i.header_offset + 30 + n + e) % 4:
+        sys.exit(f"{i.filename} is stored but not 4-byte aligned")
+PY
 ls -l dist/RunWalk.apk

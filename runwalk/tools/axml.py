@@ -2,12 +2,10 @@
 """Encode a text AndroidManifest.xml into Android's binary XML (what aapt2 normally does).
 
 Only the android: attributes listed in ATTRS are supported; add an entry (resource id from
-android.R.attr, plus its value kind) to use another one.
-
-Usage: axml.py AndroidManifest.xml out/AndroidManifest.xml
+android.R.attr, plus its value kind) to use another one. "@type/name" references are resolved
+through the ids that tools/res.py assigns.
 """
 import struct
-import sys
 import xml.etree.ElementTree as ET
 
 ANDROID_NS = "http://schemas.android.com/apk/res/android"
@@ -15,6 +13,7 @@ ANDROID_NS = "http://schemas.android.com/apk/res/android"
 # attribute name -> (resource id, value kind)
 ATTRS = {
     "label": (0x01010001, "string"),
+    "icon": (0x01010002, "ref"),
     "name": (0x01010003, "string"),
     "exported": (0x01010010, "bool"),
     "launchMode": (0x0101001D, "enum"),
@@ -25,6 +24,8 @@ ATTRS = {
     "targetSdkVersion": (0x01010270, "int"),
     "allowBackup": (0x01010280, "bool"),
     "foregroundServiceType": (0x01010599, "flags"),
+    "drawable": (0x01010199, "ref"),
+    "roundIcon": (0x0101052C, "ref"),
 }
 
 ENUMS = {
@@ -39,6 +40,7 @@ ENUMS = {
 }
 
 # Res_value data types
+TYPE_REFERENCE = 0x01
 TYPE_STRING, TYPE_INT_DEC, TYPE_INT_HEX, TYPE_INT_BOOLEAN = 0x03, 0x10, 0x11, 0x12
 NO_INDEX = 0xFFFFFFFF
 
@@ -59,9 +61,13 @@ def split(tag):
     return None, tag
 
 
-def typed_value(local, text):
+def typed_value(local, text, refs):
     """Return (data type, data) for an android: attribute value."""
     kind = ATTRS[local][1]
+    if kind == "ref":
+        if text not in refs:
+            raise ValueError(f"android:{local}={text!r}: unknown resource")
+        return TYPE_REFERENCE, refs[text]
     if kind == "string":
         return TYPE_STRING, None
     if kind == "int":
@@ -80,7 +86,27 @@ def typed_value(local, text):
     raise ValueError(kind)
 
 
-def encode(root):
+def string_pool(strings):
+    """A UTF-16 ResStringPool chunk."""
+    offsets, data = [], b""
+    for s in strings:
+        u = s.encode("utf-16-le")
+        if len(s) > 0x7FFF:
+            raise ValueError("string too long")
+        offsets.append(len(data))
+        data += struct.pack("<H", len(u) // 2) + u + b"\x00\x00"
+    while len(data) % 4:
+        data += b"\x00"
+    header_size = 28
+    strings_start = header_size + 4 * len(strings)
+    pool = struct.pack("<HHIIIIII", RES_STRING_POOL_TYPE, header_size, strings_start + len(data),
+                       len(strings), 0, 0, strings_start, 0)
+    return pool + b"".join(struct.pack("<I", o) for o in offsets) + data
+
+
+def encode(root, refs=None):
+    """Binary XML for an ElementTree root; refs maps "@type/name" to resource ids."""
+    refs = refs or {}
     elements = list(root.iter())
 
     # The string pool starts with android: attribute names in resource-id order so that the
@@ -123,7 +149,7 @@ def encode(root):
             a_uri, a_local = split(key)
             if a_uri == ANDROID_NS:
                 rid = ATTRS[a_local][0]
-                dtype, data = typed_value(a_local, text)
+                dtype, data = typed_value(a_local, text, refs)
                 if dtype == TYPE_STRING:
                     raw = data = ref(text)
                 else:
@@ -147,35 +173,10 @@ def encode(root):
     walk(root)
     body.append(node(RES_XML_END_NAMESPACE_TYPE, struct.pack("<II", ref("android"), ref(ANDROID_NS))))
 
-    # String pool, UTF-16.
-    offsets, data = [], b""
-    for s in strings:
-        u = s.encode("utf-16-le")
-        if len(s) > 0x7FFF:
-            raise ValueError("string too long")
-        offsets.append(len(data))
-        data += struct.pack("<H", len(u) // 2) + u + b"\x00\x00"
-    while len(data) % 4:
-        data += b"\x00"
-    header_size = 28
-    strings_start = header_size + 4 * len(strings)
-    pool = struct.pack("<HHIIIIII", RES_STRING_POOL_TYPE, header_size, strings_start + len(data),
-                       len(strings), 0, 0, strings_start, 0)
-    pool += b"".join(struct.pack("<I", o) for o in offsets) + data
+    pool = string_pool(strings)
 
     resmap = struct.pack("<HHI", RES_XML_RESOURCE_MAP_TYPE, 8, 8 + 4 * len(res_ids))
     resmap += b"".join(struct.pack("<I", r) for r in res_ids)
 
     payload = pool + resmap + b"".join(body)
     return struct.pack("<HHI", RES_XML_TYPE, 8, 8 + len(payload)) + payload
-
-
-def main():
-    src, dst = sys.argv[1], sys.argv[2]
-    root = ET.parse(src).getroot()
-    with open(dst, "wb") as f:
-        f.write(encode(root))
-
-
-if __name__ == "__main__":
-    main()

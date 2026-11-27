@@ -28,8 +28,8 @@ import android.widget.TextView;
 public class MainActivity extends Activity {
     static final int BG_IDLE = 0xFF101418;
     static final int BG_READY = 0xFFB26A00;
-    static final int BG_RUN = 0xFF1E8E3E;
-    static final int BG_WALK = 0xFF1A5FB4;
+    static final int BG_RUN = 0xFF17803A;   // green while running
+    static final int BG_WALK = 0xFFC62828;  // red while walking
     static final int BG_PAUSED = 0xFF4A5560;
 
     private static final long STEP_MS = 30_000, MIN_MS = 30_000, MAX_MS = 30 * 60_000;
@@ -41,7 +41,8 @@ public class MainActivity extends Activity {
 
     private View root;
     private TextView subtitle, phase, clock, info, next, runValue, walkValue, startButton, pauseButton;
-    private LinearLayout settings, activeButtons;
+    private TextView elapsedValue, roundValue;
+    private LinearLayout settings, stats, activeButtons;
     private int shownColor;
     private boolean overLockScreen;
 
@@ -125,6 +126,8 @@ public class MainActivity extends Activity {
         boolean active = e != null;
         show(settings, !active);
         show(startButton, !active);
+        show(next, !active);
+        show(stats, active);
         show(activeButtons, active);
         setLockScreenVisible(active);
 
@@ -149,9 +152,10 @@ public class MainActivity extends Activity {
         setText(phase, paused ? name + " · PAUSED" : name);
         setText(clock, IntervalEngine.countdown(e.remainingMs(now)));
         setText(info, p == IntervalEngine.READY ? "Put your phone away"
-                : "Round " + e.round() + "  ·  Total " + IntervalEngine.clock(e.activeMs(now)));
-        setText(next, p == IntervalEngine.RUN ? "Next: walk " + IntervalEngine.clock(e.walkMs())
+                : p == IntervalEngine.RUN ? "Next: walk " + IntervalEngine.clock(e.walkMs())
                 : "Next: run " + IntervalEngine.clock(e.runMs()));
+        setText(elapsedValue, IntervalEngine.clock(e.activeMs(now)));
+        setText(roundValue, Integer.toString(e.round()));
         setText(pauseButton, paused ? "RESUME" : "PAUSE");
         setColor(paused ? BG_PAUSED : p == IntervalEngine.RUN ? BG_RUN : p == IntervalEngine.WALK ? BG_WALK : BG_READY);
     }
@@ -223,10 +227,19 @@ public class MainActivity extends Activity {
 
         col.addView(new View(this), weight());
 
+        // During a workout: elapsed time (excluding pauses) and the current round, side by side.
+        stats = new LinearLayout(this);
+        stats.setOrientation(LinearLayout.HORIZONTAL);
+        elapsedValue = new TextView(this);
+        roundValue = new TextView(this);
+        stats.addView(statTile("ELAPSED", elapsedValue), halfWidth(true));
+        stats.addView(statTile("ROUND", roundValue), halfWidth(false));
+        col.addView(stats, fullWidth(0));
+
         settings = new LinearLayout(this);
         settings.setOrientation(LinearLayout.VERTICAL);
-        settings.addView(stepper("Run", true));
-        settings.addView(stepper("Walk", false), wrap(dp(10)));
+        settings.addView(stepper("Run", true), fullWidth(0));
+        settings.addView(stepper("Walk", false), fullWidth(dp(10)));
         col.addView(settings, fullWidth(0));
 
         TextView tip = label("Easy, talk-test pace. Start slower than feels natural and finish a little quicker. "
@@ -258,10 +271,10 @@ public class MainActivity extends Activity {
                 confirmStop();
             }
         });
-        LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, dp(64), 1);
-        left.rightMargin = dp(8);
-        LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, dp(64), 1);
-        right.leftMargin = dp(8);
+        LinearLayout.LayoutParams left = halfWidth(true);
+        left.height = dp(64);
+        LinearLayout.LayoutParams right = halfWidth(false);
+        right.height = dp(64);
         activeButtons.addView(pauseButton, left);
         activeButtons.addView(stop, right);
         col.addView(activeButtons, fullWidth(dp(20)));
@@ -273,6 +286,26 @@ public class MainActivity extends Activity {
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
         root = scroll;
         return scroll;
+    }
+
+    private View statTile(String name, TextView value) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setGravity(Gravity.CENTER);
+        tile.setPadding(dp(8), dp(12), dp(8), dp(14));
+        tile.setBackground(rounded(0x26FFFFFF, dp(18)));
+        TextView label = label(name, 12, Typeface.BOLD);
+        label.setLetterSpacing(0.18f);
+        label.setAlpha(0.75f);
+        tile.addView(label);
+        value.setTextColor(0xFFFFFFFF);
+        value.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 34);
+        value.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        value.setFontFeatureSettings("tnum");
+        value.setSingleLine(true);
+        value.setGravity(Gravity.CENTER);
+        tile.addView(value, wrap(dp(2)));
+        return tile;
     }
 
     private View stepper(String name, final boolean run) {
@@ -346,6 +379,13 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = topMargin;
+        return lp;
+    }
+
+    /** One of two equal columns with an even gap between them. */
+    private LinearLayout.LayoutParams halfWidth(boolean left) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+        if (left) lp.rightMargin = dp(6); else lp.leftMargin = dp(6);
         return lp;
     }
 
