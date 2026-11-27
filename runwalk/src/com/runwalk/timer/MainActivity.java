@@ -1,5 +1,8 @@
 package com.runwalk.timer;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
@@ -8,7 +11,10 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
+import android.graphics.drawable.ClipDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.media.AudioManager;
 import android.os.Build;
@@ -18,8 +24,11 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -43,6 +52,7 @@ public class MainActivity extends Activity {
     private static final String NOTIFY_PERMISSION = "android.permission.POST_NOTIFICATIONS";
     private static final String FREE_NOTE = "Easy, talk-test pace. Start slower than feels natural and finish "
             + "a little quicker. Distance matters, not speed.";
+    private static final long HOLD_TO_UNLOCK_MS = 1200;
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US);
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -54,7 +64,9 @@ public class MainActivity extends Activity {
     private View root;
     private TextView subtitle, sessionTitle, sessionWhen, prevButton, nextButton;
     private TextView phase, clock, info, next, runValue, walkValue, note, startButton, pauseButton;
-    private TextView elapsedLabel, elapsedValue, roundValue;
+    private TextView elapsedLabel, elapsedValue, roundValue, unlockBar;
+    private ClipDrawable unlockFill;
+    private ValueAnimator unlockAnim;
     private LinearLayout sessionCard, settings, stats, activeButtons;
     private int shownColor;
     private boolean overLockScreen;
@@ -213,7 +225,8 @@ public class MainActivity extends Activity {
         show(startButton, !active);
         show(next, !active);
         show(stats, active);
-        show(activeButtons, active);
+        show(activeButtons, active && !TimerService.locked);
+        show(unlockBar, active && TimerService.locked);
         setLockScreenVisible(active);
 
         if (!active) {
@@ -376,13 +389,32 @@ public class MainActivity extends Activity {
                 confirmStop();
             }
         });
-        LinearLayout.LayoutParams left = halfWidth(true);
-        left.height = dp(64);
-        LinearLayout.LayoutParams right = halfWidth(false);
-        right.height = dp(64);
-        activeButtons.addView(pauseButton, left);
-        activeButtons.addView(stop, right);
+        // Pause | lock | End: the lock sits in the middle so the row stays symmetric.
+        ImageView lock = new ImageView(this);
+        lock.setImageDrawable(new LockIcon(dp(24), 0xFFFFFFFF));
+        lock.setScaleType(ImageView.ScaleType.CENTER);
+        lock.setContentDescription("Lock controls");
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(0x33FFFFFF);
+        lock.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), circle, null));
+        lock.setClickable(true);
+        lock.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                setLocked(true);
+            }
+        });
+        activeButtons.setGravity(Gravity.CENTER_VERTICAL);
+        activeButtons.addView(pauseButton, new LinearLayout.LayoutParams(0, dp(64), 1));
+        LinearLayout.LayoutParams mid = new LinearLayout.LayoutParams(dp(64), dp(64));
+        mid.leftMargin = dp(10);
+        mid.rightMargin = dp(10);
+        activeButtons.addView(lock, mid);
+        activeButtons.addView(stop, new LinearLayout.LayoutParams(0, dp(64), 1));
         col.addView(activeButtons, fullWidth(dp(18)));
+
+        unlockBar = unlockBar();
+        col.addView(unlockBar, fullWidth(dp(18)));
 
         // Scrolls only when the screen is too short (small phones, big fonts).
         ScrollView scroll = new ScrollView(this);
@@ -391,6 +423,72 @@ public class MainActivity extends Activity {
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
         root = scroll;
         return scroll;
+    }
+
+    // ---- controls lock ----------------------------------------------------------------------
+
+    private void setLocked(boolean lock) {
+        if (TimerService.engine == null) return;
+        TimerService.locked = lock; // the screen follows at once; the service updates the notification
+        send(lock ? TimerService.ACTION_LOCK : TimerService.ACTION_UNLOCK);
+        if (unlockAnim != null) unlockAnim.cancel();
+        unlockFill.setLevel(0);
+        refresh();
+    }
+
+    /** Full-width "hold to unlock" bar that fills while pressed; a tap or brush does nothing. */
+    private TextView unlockBar() {
+        TextView bar = label("HOLD TO UNLOCK", 18, Typeface.BOLD);
+        bar.setLetterSpacing(0.12f);
+        bar.setMinHeight(dp(64));
+        bar.setCompoundDrawablesRelativeWithIntrinsicBounds(new LockIcon(dp(20), 0xFFFFFFFF), null, null, null);
+        bar.setCompoundDrawablePadding(dp(10));
+        bar.setPadding(dp(20), 0, dp(20), 0);
+        unlockFill = new ClipDrawable(rounded(0x66FFFFFF, dp(32)), Gravity.START, ClipDrawable.HORIZONTAL);
+        bar.setBackground(new LayerDrawable(new Drawable[] {rounded(0x26FFFFFF, dp(32)), unlockFill}));
+        bar.setContentDescription("Controls locked. Touch and hold to unlock.");
+        bar.setOnTouchListener(new View.OnTouchListener() {
+            @Override public boolean onTouch(View v, MotionEvent ev) {
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        animateFill(10_000, HOLD_TO_UNLOCK_MS * (10_000 - unlockFill.getLevel()) / 10_000, true);
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        animateFill(0, 200, false);
+                        return true;
+                    default:
+                        return true;
+                }
+            }
+        });
+        return bar;
+    }
+
+    private void animateFill(int target, long durationMs, final boolean unlockWhenFull) {
+        if (unlockAnim != null) unlockAnim.cancel();
+        unlockAnim = ValueAnimator.ofInt(unlockFill.getLevel(), target);
+        unlockAnim.setDuration(Math.max(1, durationMs));
+        unlockAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override public void onAnimationUpdate(ValueAnimator a) {
+                unlockFill.setLevel((Integer) a.getAnimatedValue());
+            }
+        });
+        unlockAnim.addListener(new AnimatorListenerAdapter() {
+            private boolean cancelled;
+
+            @Override public void onAnimationCancel(Animator a) {
+                cancelled = true;
+            }
+
+            @Override public void onAnimationEnd(Animator a) {
+                if (unlockWhenFull && !cancelled) {
+                    unlockBar.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                    setLocked(false);
+                }
+            }
+        });
+        unlockAnim.start();
     }
 
     /** ‹  session title / when · ratio  › — same row shape as the steppers. */

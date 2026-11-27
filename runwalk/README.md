@@ -16,6 +16,8 @@ It beeps and buzzes at every switch (no voice), so you never have to look at a c
   **elapsed time** (pauses not counted) and the current round.
 - Three short pips in the last 3 seconds of every interval, then a rising chime + two long buzzes (run)
   or a falling chime + three short buzzes (walk).
+- **Controls lock** (padlock between Pause and End): hides Pause/End on screen and in the notification;
+  press and hold the bar for about a second to unlock. It switches off by itself when the workout ends.
 - Keeps working with the screen off and the phone in your pocket (foreground service + wake lock).
   Pause / End from the notification too.
 - Music keeps playing; it just dips while a cue plays. Cues use the **media volume**.

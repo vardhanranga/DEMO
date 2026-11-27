@@ -28,6 +28,8 @@ public class TimerService extends Service {
     static final String ACTION_PAUSE = "com.runwalk.timer.PAUSE";
     static final String ACTION_RESUME = "com.runwalk.timer.RESUME";
     static final String ACTION_STOP = "com.runwalk.timer.STOP";
+    static final String ACTION_LOCK = "com.runwalk.timer.LOCK";
+    static final String ACTION_UNLOCK = "com.runwalk.timer.UNLOCK";
     static final String EXTRA_RUN_MS = "runMs";
     static final String EXTRA_WALK_MS = "walkMs";
     static final String EXTRA_GOAL_MS = "goalMs";
@@ -47,6 +49,8 @@ public class TimerService extends Service {
     static int lastRounds;
     static String lastTitle = "";
     static boolean lastCompleted;   // ended by reaching its time goal
+    /** Controls locked: no pause/end from the screen or the notification until unlocked. */
+    static boolean locked;
     private static Icon smallIcon;
 
     private Handler handler;
@@ -91,6 +95,7 @@ public class TimerService extends Service {
             long fuel = intent.getLongExtra(EXTRA_FUEL_MS, 0);
             String t = intent.getStringExtra(EXTRA_TITLE);
             title = t != null ? t : "";
+            locked = false;
             notifications.cancel(SUMMARY_ID);
             engine = new IntervalEngine(READY_MS, run, walk, goal, fuel);
             engine.start(now);
@@ -106,6 +111,11 @@ public class TimerService extends Service {
             cues.ready();
         } else if (engine == null) {
             stopSelf(); // A stale notification button after the workout ended.
+        } else if (ACTION_LOCK.equals(action) || ACTION_UNLOCK.equals(action)) {
+            locked = ACTION_LOCK.equals(action);
+            updateNotification();
+        } else if (locked) {
+            updateNotification(); // A pause/end from an older notification: ignore, refresh it.
         } else if (ACTION_PAUSE.equals(action)) {
             engine.pause(now);
             updateNotification();
@@ -150,6 +160,7 @@ public class TimerService extends Service {
         lastRounds = engine.round();
         lastTitle = title;
         lastCompleted = completed;
+        locked = false;
         engine.stop();
         engine = null;
         handler.removeCallbacks(ticker);
@@ -210,6 +221,7 @@ public class TimerService extends Service {
         } else {
             text = "Next: run " + IntervalEngine.clock(e.runMs());
         }
+        if (locked) text += " · locked";
         int color = paused ? MainActivity.BG_PAUSED
                 : phase == IntervalEngine.RUN ? MainActivity.BG_RUN
                 : phase == IntervalEngine.WALK ? MainActivity.BG_WALK : MainActivity.BG_READY;
@@ -226,9 +238,11 @@ public class TimerService extends Service {
                 .setColor(color)
                 .setColorized(true)
                 .setContentIntent(PendingIntent.getActivity(this, 0, open,
-                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
-                .addAction(paused ? action("Resume", ACTION_RESUME, 2) : action("Pause", ACTION_PAUSE, 1))
-                .addAction(action("End", ACTION_STOP, 3));
+                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+        if (!locked) {
+            b.addAction(paused ? action("Resume", ACTION_RESUME, 2) : action("Pause", ACTION_PAUSE, 1))
+                    .addAction(action("End", ACTION_STOP, 3));
+        }
         if (paused) {
             b.setShowWhen(false);
         } else {
