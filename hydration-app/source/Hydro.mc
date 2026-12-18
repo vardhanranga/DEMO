@@ -53,7 +53,11 @@ module Hydro {
     }
 
     function useOz() as Boolean {
-        return Application.Storage.getValue(KEY_OZ) == true;
+        var value = Application.Storage.getValue(KEY_OZ);
+        if (value instanceof Boolean) {
+            return value;
+        }
+        return false;
     }
 
     function unitLabel() as String {

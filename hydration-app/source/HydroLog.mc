@@ -28,15 +28,15 @@ module HydroLog {
         }
         Application.Storage.setValue(Hydro.KEY_DAY, today);
         Application.Storage.setValue(Hydro.KEY_TOTAL, 0);
-        Application.Storage.setValue(Hydro.KEY_LOG, []);
+        Application.Storage.setValue(Hydro.KEY_LOG, [] as Array<Application.Storage.ValueType>);
     }
 
-    function getLog() as Array {
+    function getLog() as Array<Application.Storage.ValueType> {
         var value = Application.Storage.getValue(Hydro.KEY_LOG);
         if (value instanceof Array) {
             return value;
         }
-        return [];
+        return [] as Array<Application.Storage.ValueType>;
     }
 
     //! Logs a drink and returns the new total for today.
@@ -87,33 +87,34 @@ module HydroLog {
     function resetToday() as Void {
         rollover();
         Application.Storage.setValue(Hydro.KEY_TOTAL, 0);
-        Application.Storage.setValue(Hydro.KEY_LOG, []);
+        Application.Storage.setValue(Hydro.KEY_LOG, [] as Array<Application.Storage.ValueType>);
     }
 
     // ---- History -----------------------------------------------------------
 
-    function getHistory() as Array {
+    function getHistory() as Array<Application.Storage.ValueType> {
         var value = Application.Storage.getValue(Hydro.KEY_HISTORY);
         if (value instanceof Array) {
             return value;
         }
-        return [];
+        return [] as Array<Application.Storage.ValueType>;
     }
 
     function addHistory(day as Number, total as Number) as Void {
         var hist = getHistory();
-        hist.add([day, total]);
+        hist.add([day, total] as Array<Application.Storage.ValueType>);
         if (hist.size() > MAX_HISTORY) {
             hist = hist.slice(hist.size() - MAX_HISTORY, null);
         }
         Application.Storage.setValue(Hydro.KEY_HISTORY, hist);
     }
 
-    function totalFor(day as Number, hist as Array) as Number {
+    function totalFor(day as Number, hist as Array<Application.Storage.ValueType>) as Number {
         for (var i = hist.size() - 1; i >= 0; i--) {
             var entry = hist[i];
-            if (entry instanceof Array) {
-                if (entry.size() >= 2 && entry[0] == day) {
+            if (entry instanceof Array && entry.size() >= 2) {
+                var key = entry[0];
+                if (key instanceof Number && key == day) {
                     var total = entry[1];
                     if (total instanceof Number) {
                         return total;

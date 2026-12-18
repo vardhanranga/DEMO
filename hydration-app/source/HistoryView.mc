@@ -36,23 +36,30 @@ class HistoryView extends WatchUi.View {
             }
         }
 
+        var smallH = dc.getFontHeight(Graphics.FONT_XTINY);
+
         // Title, and goal-met count in the sub-screen.
+        var top;
         var sub = HydroUi.subscreen();
         if (sub != null) {
             HydroUi.drawSubscreen(dc, sub, metCount * 100 / 7, metCount.format("%d") + "/7");
             dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(sub.x / 2 + 8, sub.y + sub.height / 2, Graphics.FONT_XTINY, "LAST 7 DAYS", HydroUi.CENTER);
+            dc.drawText(sub[0] / 2 + 8, sub[1] + sub[3] / 2, Graphics.FONT_XTINY, "7 DAYS", HydroUi.CENTER);
+            top = sub[1] + sub[3] + 6;
         } else {
             dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(cx, h * 17 / 100, Graphics.FONT_XTINY, "LAST 7 DAYS", HydroUi.CENTER);
-            dc.drawText(cx, h * 28 / 100, Graphics.FONT_XTINY, "Goal met " + metCount.format("%d") + "/7", HydroUi.CENTER);
+            dc.drawText(cx, h * 15 / 100, Graphics.FONT_XTINY, "7 DAYS", HydroUi.CENTER);
+            dc.drawText(cx, h * 15 / 100 + smallH, Graphics.FONT_XTINY, "Goal met " + metCount.format("%d") + "/7", HydroUi.CENTER);
+            top = h * 15 / 100 + smallH * 2;
         }
 
-        // Bars.
+        // Bars, stacked up from the average line at the bottom.
+        var avgY = h * 88 / 100;
+        var labelY = avgY - smallH;
         var left = w * 18 / 100;
         var chartW = w * 64 / 100;
-        var baseY = h * 75 / 100;
-        var chartH = h * 36 / 100;
+        var baseY = labelY - smallH / 2 - 2;
+        var chartH = baseY - top;
         var slot = chartW / 7;
         var barW = slot * 6 / 10;
 
@@ -68,7 +75,7 @@ class HistoryView extends WatchUi.View {
             }
             var dow = day[0];
             var letter = (dow >= 1 && dow <= 7) ? DAY_LETTERS[dow - 1] : "?";
-            dc.drawText(x + barW / 2, baseY + 9, Graphics.FONT_XTINY, letter, HydroUi.CENTER);
+            dc.drawText(x + barW / 2, labelY, Graphics.FONT_XTINY, letter, HydroUi.CENTER);
         }
         dc.drawLine(left, baseY, left + chartW, baseY);
 
@@ -80,6 +87,6 @@ class HistoryView extends WatchUi.View {
 
         // 7-day average.
         var avg = sum / 7;
-        dc.drawText(cx, h * 91 / 100, Graphics.FONT_XTINY, "avg " + Hydro.formatAmount(avg) + " " + Hydro.unitLabel(), HydroUi.CENTER);
+        dc.drawText(cx, avgY, Graphics.FONT_XTINY, "avg " + Hydro.formatAmount(avg) + " " + Hydro.unitLabel(), HydroUi.CENTER);
     }
 }

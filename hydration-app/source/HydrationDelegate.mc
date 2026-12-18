@@ -24,10 +24,10 @@ class HydrationDelegate extends WatchUi.BehaviorDelegate {
         var after = HydroLog.add(ml);
 
         if (before < goal && after >= goal) {
-            vibrate([new Attention.VibeProfile(100, 300), new Attention.VibeProfile(0, 150), new Attention.VibeProfile(100, 300)]);
+            buzz([new Attention.VibeProfile(100, 300), new Attention.VibeProfile(0, 150), new Attention.VibeProfile(100, 300)]);
             _view.flash("GOAL MET!");
         } else {
-            vibrate([new Attention.VibeProfile(50, 120)]);
+            buzz([new Attention.VibeProfile(50, 120)]);
             _view.flash("Added " + Hydro.formatAmount(ml));
         }
         return true;
@@ -51,7 +51,7 @@ class HydrationDelegate extends WatchUi.BehaviorDelegate {
         return true;
     }
 
-    private function vibrate(pattern as Array<Attention.VibeProfile>) as Void {
+    private function buzz(pattern as Array<Attention.VibeProfile>) as Void {
         if ((Attention has :vibrate) && System.getDeviceSettings().vibrateOn) {
             Attention.vibrate(pattern);
         }

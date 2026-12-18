@@ -17,6 +17,8 @@ class HydrationApp extends Application.AppBase {
     function onStop(state as Dictionary?) as Void {
     }
 
+    // Only called in the full app, never in the glance, so non-glance classes are fine here.
+    (:typecheck(disableGlanceCheck))
     function getInitialView() as [Views] or [Views, InputDelegates] {
         var view = new HydrationView();
         return [view, new HydrationDelegate(view)];

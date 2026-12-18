@@ -8,19 +8,30 @@ module HydroUi {
 
     const CENTER = Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER;
 
-    //! The Instinct's round sub-screen, or null on watches without one.
-    function subscreen() as Graphics.BoundingBox or Null {
-        if (WatchUi has :getSubscreen) {
-            return WatchUi.getSubscreen();
+    //! The Instinct's round sub-screen as [x, y, width, height], or null on watches without one.
+    function subscreen() as Array<Number> or Null {
+        if (!(WatchUi has :getSubscreen)) {
+            return null;
         }
-        return null;
+        var box = WatchUi.getSubscreen();
+        if (box == null) {
+            return null;
+        }
+        var x = box.x;
+        var y = box.y;
+        var w = box.width;
+        var h = box.height;
+        if (x == null || y == null || w == null || h == null || w <= 0 || h <= 0) {
+            return null;
+        }
+        return [x, y, w, h];
     }
 
     //! Draws a progress ring and a short label inside the sub-screen.
-    function drawSubscreen(dc as Dc, sub as Graphics.BoundingBox, pct as Number, label as String) as Void {
-        var cx = sub.x + sub.width / 2;
-        var cy = sub.y + sub.height / 2;
-        var r = (sub.width < sub.height ? sub.width : sub.height) / 2 - 5;
+    function drawSubscreen(dc as Dc, sub as Array<Number>, pct as Number, label as String) as Void {
+        var cx = sub[0] + sub[2] / 2;
+        var cy = sub[1] + sub[3] / 2;
+        var r = (sub[2] < sub[3] ? sub[2] : sub[3]) / 2 - 5;
 
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         dc.setPenWidth(1);
@@ -99,26 +110,33 @@ class HydrationView extends WatchUi.View {
         var pct = Hydro.percent(total, goal);
         var unit = Hydro.unitLabel();
 
+        var smallH = dc.getFontHeight(Graphics.FONT_XTINY);
+        var numberH = dc.getFontHeight(Graphics.FONT_NUMBER_MEDIUM);
+        var lineH = dc.getFontHeight(Graphics.FONT_SMALL);
+
         // Title (left of the sub-screen on Instinct) and percentage.
         var sub = HydroUi.subscreen();
         if (sub != null) {
             HydroUi.drawSubscreen(dc, sub, pct, pct.format("%d") + "%");
             dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(sub.x / 2 + 8, sub.y + sub.height / 2, Graphics.FONT_XTINY, "HYDRATION", HydroUi.CENTER);
+            dc.drawText(sub[0] / 2 + 8, sub[1] + sub[3] / 2, Graphics.FONT_XTINY, "HYDRATION", HydroUi.CENTER);
         } else {
             dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(cx, h * 17 / 100, Graphics.FONT_XTINY, "HYDRATION", HydroUi.CENTER);
-            dc.drawText(cx, h * 28 / 100, Graphics.FONT_XTINY, pct.format("%d") + "%", HydroUi.CENTER);
+            dc.drawText(cx, h * 15 / 100, Graphics.FONT_XTINY, "HYDRATION", HydroUi.CENTER);
+            dc.drawText(cx, h * 15 / 100 + smallH, Graphics.FONT_XTINY, pct.format("%d") + "%", HydroUi.CENTER);
         }
 
-        // Today's total and the goal.
-        dc.drawText(cx, h * 48 / 100, Graphics.FONT_NUMBER_MEDIUM, Hydro.formatAmount(total), HydroUi.CENTER);
-        dc.drawText(cx, h * 63 / 100, Graphics.FONT_XTINY, "of " + Hydro.formatAmount(goal) + " " + unit, HydroUi.CENTER);
+        // Today's total and the goal. Positions follow the font heights so the
+        // stack fits whatever fonts the watch uses.
+        var numberY = h * 47 / 100;
+        dc.drawText(cx, numberY, Graphics.FONT_NUMBER_MEDIUM, Hydro.formatAmount(total), HydroUi.CENTER);
+        var goalY = numberY + numberH / 2 + smallH / 2 - 4;
+        dc.drawText(cx, goalY, Graphics.FONT_XTINY, "of " + Hydro.formatAmount(goal) + " " + unit, HydroUi.CENTER);
 
         // Progress bar.
         var barX = w * 20 / 100;
         var barW = w * 60 / 100;
-        var barY = h * 70 / 100;
+        var barY = goalY + smallH / 2 + 2;
         var barH = 8;
         dc.drawRectangle(barX, barY, barW, barH);
         var fillW = (barW - 4) * (pct > 100 ? 100 : pct) / 100;
@@ -127,7 +145,7 @@ class HydrationView extends WatchUi.View {
         }
 
         // Drink size (UP/DOWN to change), or a short confirmation message.
-        var lineY = h * 84 / 100;
+        var lineY = barY + barH + 4 + lineH / 2;
         var message = _flash;
         if (message != null) {
             dc.drawText(cx, lineY, Graphics.FONT_SMALL, message, HydroUi.CENTER);
