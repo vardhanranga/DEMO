@@ -45,6 +45,17 @@ Drink sizes: 100, 150, 200, 250, 330, 500, 750, 1000 ml
 Data is stored on the watch only. Connect IQ apps cannot write to Garmin
 Connect's own hydration log.
 
+## Quick install (no SDK needed)
+
+A ready-built copy is in [`dist/Hydration.prg`](dist/Hydration.prg). Download it,
+then follow [Installing it on the watch](#installing-it-on-the-watch-sideloading) below.
+
+It was built with Garmin's SDK 9.3.1, using a device definition written from
+Garmin's published Instinct 3 Solar specs, because the official device file
+needs a Garmin login to download. If the watch shows an error icon instead of
+opening the app, build it yourself with the steps below. That uses Garmin's
+official device file.
+
 ## Building it
 
 You need to do this once on your computer (Windows, macOS or Linux).

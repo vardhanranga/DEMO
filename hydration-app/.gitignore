@@ -3,3 +3,4 @@ bin/
 *.prg.debug.xml
 *.der
 *.pem
+!dist/Hydration.prg
