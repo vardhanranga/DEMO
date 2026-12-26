@@ -35,12 +35,29 @@ The watch vibrates when a drink is logged, and gives a longer vibration when you
 - **Undo last**: removes the most recent drink.
 - **Daily goal**: 1500–5000 ml (or 48–160 oz).
 - **Units**: millilitres or ounces.
+- **Reminder**: hourly drink reminder on or off (on by default).
 - **History**: bar chart of the last 7 days with a dotted goal line, your
   7-day average, and how many days you met your goal (in the sub-screen).
 - **Reset today**: sets today's total back to 0, after asking you to confirm.
 
 Drink sizes: 100, 150, 200, 250, 330, 500, 750, 1000 ml
 (4, 6, 8, 12, 16, 20, 24, 32 oz). The total resets at midnight, and earlier days go into history.
+
+**Hourly reminder**
+
+Once you have opened the app at least once, it checks every hour in the
+background, even when the app is closed. You get a *Time for a drink*
+notification showing today's total, with a **Log drink** button that adds your
+current drink size. The reminder is skipped:
+
+- before 8:00 and from 22:00,
+- once you've reached your daily goal,
+- if you logged a drink in the last 30 minutes.
+
+The watch vibrates for it the way it does for any notification, so vibration
+must be on for notifications in the watch's settings. Do Not Disturb and
+sleep mode silence it. The hours count from when you first opened the app, not
+from the top of the hour.
 
 Data is stored on the watch only. Connect IQ apps cannot write to Garmin
 Connect's own hydration log.

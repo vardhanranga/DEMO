@@ -1,4 +1,5 @@
 import Toybox.Application;
+import Toybox.Background;
 import Toybox.Lang;
 import Toybox.Time;
 import Toybox.Time.Gregorian;
@@ -50,6 +51,7 @@ module HydroLog {
         }
         Application.Storage.setValue(Hydro.KEY_TOTAL, total);
         Application.Storage.setValue(Hydro.KEY_LOG, log);
+        Application.Storage.setValue(Hydro.KEY_LAST, Time.now().value());
         return total;
     }
 
@@ -195,5 +197,27 @@ module HydroLog {
 
     function setOz(oz as Boolean) as Void {
         Application.Storage.setValue(Hydro.KEY_OZ, oz);
+    }
+
+    // ---- Hourly reminder ---------------------------------------------------
+
+    function setReminders(on as Boolean) as Void {
+        Application.Storage.setValue(Hydro.KEY_REMIND, on);
+        syncReminder();
+    }
+
+    //! Starts or stops the hourly background check to match the setting.
+    //! Leaves a running schedule alone, so opening the app doesn't reset it.
+    function syncReminder() as Void {
+        if (!(Toybox has :Background)) {
+            return;
+        }
+        if (Hydro.remindersOn()) {
+            if (Background.getTemporalEventRegisteredTime() == null) {
+                Background.registerForTemporalEvent(new Time.Duration(Hydro.REMIND_INTERVAL));
+            }
+        } else {
+            Background.deleteTemporalEvent();
+        }
     }
 }

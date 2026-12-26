@@ -1,11 +1,12 @@
 import Toybox.Application;
 import Toybox.Lang;
+import Toybox.System;
 import Toybox.Time;
 import Toybox.Time.Gregorian;
 
-//! Read-only helpers shared by the glance and the full app.
-//! Everything is stored in millilitres; ounces are only a display unit.
-(:glance)
+//! Read-only helpers shared by the full app, the glance and the background
+//! reminder. Everything is stored in millilitres; ounces are only a display unit.
+(:background :glance)
 module Hydro {
 
     const ML_PER_OZ = 29.5735;
@@ -18,6 +19,16 @@ module Hydro {
     const KEY_SERVING = "serving";  // index into the serving size list
     const KEY_GOAL = "goal";        // daily goal in ml
     const KEY_OZ = "oz";            // true to show ounces
+    const KEY_REMIND = "remind";    // false to turn the hourly reminder off
+    const KEY_LAST = "last";        // time of the last logged drink (epoch seconds)
+
+    // Hourly reminder rules.
+    const REMIND_INTERVAL = 3600;   // seconds between checks
+    const REMIND_FROM_HOUR = 8;     // first reminder hour (8:00)
+    const REMIND_UNTIL_HOUR = 22;   // no reminders from 22:00
+    const REMIND_QUIET_SECS = 1800; // skip if a drink was logged in the last 30 min
+
+    const ACTION_LOG = 1;           // "Log drink" button on the reminder
 
     function readNumber(key as String, fallback as Number) as Number {
         var value = Application.Storage.getValue(key);
@@ -58,6 +69,31 @@ module Hydro {
             return value;
         }
         return false;
+    }
+
+    function remindersOn() as Boolean {
+        var value = Application.Storage.getValue(KEY_REMIND);
+        if (value instanceof Boolean) {
+            return value;
+        }
+        return true;
+    }
+
+    //! True when the hourly reminder should go off now: reminders on, within
+    //! waking hours, goal not reached, and no drink logged in the last 30 minutes.
+    function shouldRemind() as Boolean {
+        if (!remindersOn()) {
+            return false;
+        }
+        var hour = System.getClockTime().hour;
+        if (hour < REMIND_FROM_HOUR || hour >= REMIND_UNTIL_HOUR) {
+            return false;
+        }
+        if (todayTotal() >= goalMl()) {
+            return false;
+        }
+        var last = readNumber(KEY_LAST, 0);
+        return Time.now().value() - last >= REMIND_QUIET_SECS;
     }
 
     function unitLabel() as String {

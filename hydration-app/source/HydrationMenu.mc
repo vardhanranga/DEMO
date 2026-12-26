@@ -19,11 +19,16 @@ module HydrationMenu {
         return Hydro.useOz() ? "Ounces (oz)" : "Millilitres (ml)";
     }
 
+    function reminderLabel() as String {
+        return Hydro.remindersOn() ? "Hourly, 8am-10pm" : "Off";
+    }
+
     function build() as WatchUi.Menu2 {
         var menu = new WatchUi.Menu2({:title => "Hydration"});
         menu.addItem(new WatchUi.MenuItem("Undo last", undoLabel(), :undo, null));
         menu.addItem(new WatchUi.MenuItem("Daily goal", goalLabel(), :goal, null));
         menu.addItem(new WatchUi.MenuItem("Units", unitsLabel(), :units, null));
+        menu.addItem(new WatchUi.MenuItem("Reminder", reminderLabel(), :reminder, null));
         menu.addItem(new WatchUi.MenuItem("History", "Last 7 days", :history, null));
         menu.addItem(new WatchUi.MenuItem("Reset today", null, :reset, null));
         return menu;
@@ -75,6 +80,9 @@ class HydrationMenuDelegate extends WatchUi.Menu2InputDelegate {
         } else if (id == :units) {
             HydroLog.setOz(!Hydro.useOz());
             refresh();
+        } else if (id == :reminder) {
+            HydroLog.setReminders(!Hydro.remindersOn());
+            refresh();
         } else if (id == :history) {
             WatchUi.pushView(new HistoryView(), new WatchUi.BehaviorDelegate(), WatchUi.SLIDE_LEFT);
         } else if (id == :reset) {
@@ -87,6 +95,7 @@ class HydrationMenuDelegate extends WatchUi.Menu2InputDelegate {
         setSubLabel(:undo, HydrationMenu.undoLabel());
         setSubLabel(:goal, HydrationMenu.goalLabel());
         setSubLabel(:units, HydrationMenu.unitsLabel());
+        setSubLabel(:reminder, HydrationMenu.reminderLabel());
     }
 
     private function setSubLabel(id as Symbol, text as String) as Void {
